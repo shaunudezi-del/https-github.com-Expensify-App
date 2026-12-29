@@ -949,6 +949,15 @@ describe('DateUtils', () => {
             expect(result).toContain('Jan 5, 2024');
             expect(result).toContain('12 days');
         });
+
+        it('should count calendar days accurately across fall-back daylight saving time transitions', () => {
+            // Given date ranges that cross US (Nov 1) and EU (Oct 25) fall-back DST transitions
+            // When their titles are built in any local timezone
+            // Then the day count matches the exact inclusive UTC calendar day span instead of dropping a day
+            expect(DateUtils.getFormattedSplitDateRange(translateEN, '2026-11-01', '2026-11-02', undefined)).toBe('Nov 1, 2026 to Nov 2, 2026 (2 days)');
+            expect(DateUtils.getFormattedSplitDateRange(translateEN, '2026-11-01', '2026-11-30', undefined)).toBe('Nov 1, 2026 to Nov 30, 2026 (30 days)');
+            expect(DateUtils.getFormattedSplitDateRange(translateEN, '2026-10-25', '2026-10-26', undefined)).toBe('Oct 25, 2026 to Oct 26, 2026 (2 days)');
+        });
     });
 
     describe('formatCountdownTimer', () => {

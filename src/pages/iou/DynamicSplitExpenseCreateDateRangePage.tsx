@@ -21,6 +21,7 @@ import useSubmittedAndForwardedReportActions from '@hooks/useSubmittedAndForward
 import useThemeStyles from '@hooks/useThemeStyles';
 
 import {resetSplitExpensesByDateRange} from '@libs/actions/IOU/SplitExpenseItems';
+import DateUtils from '@libs/DateUtils';
 import getNonEmptyStringOnyxID from '@libs/getNonEmptyStringOnyxID';
 import Navigation from '@libs/Navigation/Navigation';
 import type {PlatformStackScreenProps} from '@libs/Navigation/PlatformStackNavigation/types';
@@ -36,7 +37,6 @@ import {personalDetailsLoginSelector} from '@src/selectors/PersonalDetails';
 import INPUT_IDS from '@src/types/form/SplitExpenseEditDateForm';
 import {isEmptyObject} from '@src/types/utils/EmptyObject';
 
-import {differenceInDays} from 'date-fns';
 import React from 'react';
 import {View} from 'react-native';
 
@@ -123,7 +123,7 @@ function DynamicSplitExpenseCreateDateRangePage({route}: DynamicSplitExpenseCrea
                 errors[INPUT_IDS.END_DATE] = translate('iou.error.endDateBeforeStartDate');
             } else if (endDate.getTime() === startDate.getTime()) {
                 errors[INPUT_IDS.END_DATE] = translate('iou.error.endDateSameAsStartDate');
-            } else if (differenceInDays(endDate, startDate) + 1 > CONST.IOU.SPLITS_LIMIT) {
+            } else if (DateUtils.getDifferenceInUTCDays(endDate, startDate) + 1 > CONST.IOU.SPLITS_LIMIT) {
                 errors[INPUT_IDS.END_DATE] = translate('iou.error.dateRangeExceedsMaxDays');
             }
         }
