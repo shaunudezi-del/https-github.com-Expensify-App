@@ -15,6 +15,7 @@ import {
     queueBulkDeleteExpenses,
     queueBulkDeleteReports,
     queueBulkSubmitReports,
+    queueBulkSubmitSelectedReports,
     queueBulkExpenseAction,
     queueExportSearchItemsToCSV,
     queueExportSearchWithTemplate,
@@ -58,6 +59,7 @@ jest.mock('@libs/actions/Search', () => ({
     queueExportSearchWithTemplate: jest.fn(() => 'mock-template-export-id'),
     queueBulkApproveReports: jest.fn(),
     queueBulkSubmitReports: jest.fn(),
+    queueBulkSubmitSelectedReports: jest.fn(),
     queueBulkExpenseAction: jest.fn(),
     queueBulkDeleteExpenses: jest.fn(),
     queueBulkDeleteReports: jest.fn(),
@@ -1825,6 +1827,123 @@ describe('useSearchBulkActions - Submit under Select all', () => {
 
         // Then Submit is not offered, because submit is a report action and expense rows only offer View
         expect(result.current.headerButtonsOptions.some((option) => option.value === CONST.SEARCH.BULK_ACTION_TYPES.SUBMIT)).toBe(false);
+    });
+});
+
+describe('useSearchBulkActions - Submit for selected reports', () => {
+    const COPILOT_ACCOUNT_ID = 77;
+
+    beforeAll(() => {
+        Onyx.init({keys: ONYXKEYS});
+    });
+
+    beforeEach(async () => {
+        jest.clearAllMocks();
+        mockIsOffline = false;
+        mockIsNetworkOffline = false;
+        mockAreAllMatchingItemsSelected = false;
+        await Onyx.clear();
+        mockExcludedTransactions = {};
+        mockCurrentSearchResults = undefined;
+        mockGetExportTemplates.mockReturnValue({customTemplates: [], defaultTemplates: []});
+        await Onyx.merge(ONYXKEYS.SESSION, {accountID: CURRENT_USER_ACCOUNT_ID, email: 'test@example.com'});
+        await Onyx.merge(`${ONYXKEYS.COLLECTION.POLICY}policy1`, {id: 'policy1', type: CONST.POLICY.TYPE.TEAM});
+    });
+
+    afterEach(async () => {
+        await Onyx.clear();
+    });
+
+    async function submitSelectedReports(ownerAccountIDs: number[]) {
+        const reports = ownerAccountIDs.map((ownerAccountID, index) => ({reportID: `report${index + 1}`, ownerAccountID}));
+        mockSelectedTransactions = Object.fromEntries(reports.map(({reportID}) => [`tx${reportID}`, makeSelectedTransaction({reportID})]));
+        mockSelectedReports = reports.map((report) => makeSelectedReport({...report, canSubmit: true}));
+        const {result} = renderHook(() => useSearchBulkActions({queryJSON: expenseReportQueryJSON}), {wrapper: OnyxListItemProvider});
+        await waitFor(() => expect(result.current.headerButtonsOptions.some((option) => option.value === CONST.SEARCH.BULK_ACTION_TYPES.SUBMIT)).toBe(true));
+        await act(async () => {
+            await result.current.headerButtonsOptions.find((option) => option.value === CONST.SEARCH.BULK_ACTION_TYPES.SUBMIT)?.onSelected?.();
+        });
+    }
+
+    it('submits several selected reports in one request', async () => {
+        // Given two selected reports of the user, when they select Submit
+        await submitSelectedReports([CURRENT_USER_ACCOUNT_ID, CURRENT_USER_ACCOUNT_ID]);
+
+        // Then one request carries both reports
+        expect(queueBulkSubmitSelectedReports).toHaveBeenCalledTimes(1);
+        expect(queueBulkSubmitSelectedReports).toHaveBeenCalledWith(['report1', 'report2']);
+        expect(submitMoneyRequestOnSearch).not.toHaveBeenCalled();
+        expect(mockClearSelectedTransactions).toHaveBeenCalledTimes(1);
+    });
+
+    it('submits a single selected report with its own request', async () => {
+        // Given one selected report, when the user selects Submit
+        await submitSelectedReports([CURRENT_USER_ACCOUNT_ID]);
+
+        // Then it is submitted right away, without the status modal of a bulk action
+        expect(submitMoneyRequestOnSearch).toHaveBeenCalledTimes(1);
+        expect(queueBulkSubmitSelectedReports).not.toHaveBeenCalled();
+    });
+
+    it("submits each report with its own request when one is another member's", async () => {
+        // Given a selected report of the user and one of another member, when the user selects Submit
+        await submitSelectedReports([CURRENT_USER_ACCOUNT_ID, 2]);
+
+        // Then nothing is queued in bulk, because the backend would skip the other member's report
+        expect(submitMoneyRequestOnSearch).toHaveBeenCalledTimes(2);
+        expect(queueBulkSubmitSelectedReports).not.toHaveBeenCalled();
+    });
+
+    it('submits each report with its own request when another selected report is blocked', async () => {
+        // Given three selected reports of the user, one with only a held expense
+        await Onyx.set(`${ONYXKEYS.COLLECTION.TRANSACTION}held`, createMock<Transaction>({transactionID: 'held', reportID: 'report3', comment: {hold: 'hold1'}}));
+
+        // When the user submits them
+        await submitSelectedReports([CURRENT_USER_ACCOUNT_ID, CURRENT_USER_ACCOUNT_ID, CURRENT_USER_ACCOUNT_ID]);
+
+        // Then nothing is queued in bulk, because its status modal would open together with the one listing the blocked report
+        expect(mockShowConfirmModal).toHaveBeenCalledTimes(1);
+        expect(submitMoneyRequestOnSearch).toHaveBeenCalledTimes(2);
+        expect(queueBulkSubmitSelectedReports).not.toHaveBeenCalled();
+    });
+
+    it('submits each report with its own request when a copilot submits them', async () => {
+        // Given a copilot acting for the owner of two selected reports
+        await Onyx.merge(ONYXKEYS.ACCOUNT, {delegatedAccess: {delegate: 'copilot@example.com'}});
+        await Onyx.merge(ONYXKEYS.PERSONAL_DETAILS_LIST, {[COPILOT_ACCOUNT_ID]: {accountID: COPILOT_ACCOUNT_ID, login: 'copilot@example.com'}});
+
+        // When they submit them
+        await submitSelectedReports([CURRENT_USER_ACCOUNT_ID, CURRENT_USER_ACCOUNT_ID]);
+
+        // Then nothing is queued in bulk, because each report's history has to say that the copilot submitted it
+        expect(submitMoneyRequestOnSearch).toHaveBeenCalledTimes(2);
+        expect(submitMoneyRequestOnSearch).toHaveBeenCalledWith(expect.objectContaining({delegateAccountID: COPILOT_ACCOUNT_ID}));
+        expect(queueBulkSubmitSelectedReports).not.toHaveBeenCalled();
+    });
+
+    it('submits each report with its own request when the user confirms a rejected expense', async () => {
+        // Given two selected reports of the user, one with an expense that was rejected before
+        await Onyx.set(`${ONYXKEYS.COLLECTION.TRANSACTION}rejected`, createMock<Transaction>({transactionID: 'rejected', reportID: 'report1'}));
+        await Onyx.set(`${ONYXKEYS.COLLECTION.TRANSACTION_VIOLATIONS}rejected`, [{name: CONST.VIOLATIONS.AUTO_REPORTED_REJECTED_EXPENSE, type: CONST.VIOLATION_TYPES.WARNING}]);
+        mockShowConfirmModal.mockResolvedValueOnce({action: ModalActions.CONFIRM});
+
+        // When the user submits them anyway
+        await submitSelectedReports([CURRENT_USER_ACCOUNT_ID, CURRENT_USER_ACCOUNT_ID]);
+
+        // Then nothing is queued in bulk, because the backend's bulk submit can't resolve the violation
+        expect(submitMoneyRequestOnSearch).toHaveBeenCalledTimes(2);
+        expect(submitMoneyRequestOnSearch).toHaveBeenCalledWith(expect.objectContaining({shouldResolveAcknowledgedViolations: true}));
+        expect(queueBulkSubmitSelectedReports).not.toHaveBeenCalled();
+    });
+
+    it('submits each report with its own request when the user went offline after opening the menu', async () => {
+        // Given two selected reports and a connection that dropped after Submit was shown, when the user submits them
+        mockIsNetworkOffline = true;
+        await submitSelectedReports([CURRENT_USER_ACCOUNT_ID, CURRENT_USER_ACCOUNT_ID]);
+
+        // Then nothing is queued in bulk, because the status modal can't finish until the user is back online
+        expect(submitMoneyRequestOnSearch).toHaveBeenCalledTimes(2);
+        expect(queueBulkSubmitSelectedReports).not.toHaveBeenCalled();
     });
 });
 
