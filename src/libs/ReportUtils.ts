@@ -12802,11 +12802,16 @@ function isReportPendingDelete(report: OnyxEntry<Pick<Report, 'pendingAction' | 
     return report?.pendingAction === CONST.RED_BRICK_ROAD_PENDING_ACTION.DELETE || report?.pendingFields?.preview === CONST.RED_BRICK_ROAD_PENDING_ACTION.DELETE;
 }
 
+/**
+ * @param ancestorParentReportActions - All actions of the ancestor report's own parent, which tell whether that parent shows the ancestor inline.
+ * Only read when `isInNarrowPaneModal` is true.
+ */
 function navigateToLinkedReportAction(
     ancestor: Ancestor,
     isInNarrowPaneModal: boolean,
     canUserPerformWrite: boolean | undefined,
     currentUserAccountID: number,
+    ancestorParentReportActions: OnyxEntry<ReportActions>,
     visibleReportActionsData?: VisibleReportActions,
 ) {
     if (isInNarrowPaneModal) {
@@ -12819,7 +12824,7 @@ function navigateToLinkedReportAction(
         // Looked up only when a one-expense report is below, since it reads report actions
         let displayedAncestorReportID: string | undefined;
         const getDisplayedAncestorReportID = () => {
-            displayedAncestorReportID ??= getDisplayedReportID(ancestor.report.reportID, getIsOffline());
+            displayedAncestorReportID ??= getDisplayedReportID(ancestor.report.reportID, getIsOffline(), ancestorParentReportActions);
             return displayedAncestorReportID;
         };
 
