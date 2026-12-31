@@ -12690,6 +12690,13 @@ ${reportName}`,
                 [CONST.SEARCH.APPROVAL_CHANGE.REASSIGN]: 'Επανανάθεση',
                 [CONST.SEARCH.APPROVAL_CHANGE.NONE]: 'Καμία',
             },
+            approvalType: {
+                label: 'Τύπος έγκρισης',
+                [CONST.SEARCH.APPROVAL_TYPE.INDEPENDENT]: 'Ανεξάρτητη',
+                [CONST.SEARCH.APPROVAL_TYPE.SELF]: 'Αυτο-έγκριση',
+                [CONST.SEARCH.APPROVAL_TYPE.AUTOMATIC]: 'Αυτόματη',
+                [CONST.SEARCH.APPROVAL_TYPE.NONE]: 'Καμία',
+            },
         },
         display: {
             label: 'Εμφάνιση',
