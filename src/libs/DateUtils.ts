@@ -1359,6 +1359,17 @@ function formatToNumericDateWithYear(date: Date, dateFnsLocale: DateFnsLocale | 
     return formatToNumericDate(date, dateFnsLocale, true);
 }
 
+const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Returns the whole-day calendar difference between two UTC-anchored dates without local DST shifts.
+ */
+function getDifferenceInUTCDays(end: Date, start: Date): number {
+    const utcEnd = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
+    const utcStart = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
+    return Math.round((utcEnd - utcStart) / MILLISECONDS_PER_DAY);
+}
+
 /**
  * Returns a formatted date range with the number of days in the range.
  * Format: "Jan 10, 2024 to Jan 15, 2024 (6 days)"
@@ -1381,7 +1392,7 @@ function getFormattedSplitDateRange(
     if (!isValid(start) || !isValid(end)) {
         return '';
     }
-    const daysCount = differenceInDays(end, start) + 1;
+    const daysCount = getDifferenceInUTCDays(end, start) + 1;
     const formatter = getDateTimeFormatter(dateFnsLocale, {year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC'});
 
     return translateParam('iou.splitDateRange', formatter.format(start), formatter.format(end), daysCount);
@@ -1778,6 +1789,7 @@ const DateUtils = {
     formatLocalDateToMonthDayWithOptionalYear,
     isCardExpired,
     getDifferenceInDaysFromNow,
+    getDifferenceInUTCDays,
     isValidDateString,
     getFormattedDurationBetweenDates,
     getFormattedDuration,
