@@ -4261,6 +4261,7 @@ const CONST = {
         FX_EXPENSE_ACCOUNT: 'fxExpenseAccount',
         SYNC_REIMBURSED_REPORTS: 'syncReimbursedReports',
         ENABLE_NEW_CATEGORIES: 'enableNewCategories',
+        CAN_CREATE_VENDORS: 'canCreateVendors',
         EXPORTER: 'exporter',
         BILL_DATE: 'billDate',
         BILL_STATUS: 'billStatus',
