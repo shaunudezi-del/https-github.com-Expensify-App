@@ -16,6 +16,7 @@ import {
     queueBulkDeleteReports,
     queueBulkSubmitReports,
     queueBulkExpenseAction,
+    queueBulkUnholdSelectedExpenses,
     queueExportSearchItemsToCSV,
     queueExportSearchWithTemplate,
     submitMoneyRequestOnSearch,
@@ -59,6 +60,7 @@ jest.mock('@libs/actions/Search', () => ({
     queueBulkApproveReports: jest.fn(),
     queueBulkSubmitReports: jest.fn(),
     queueBulkExpenseAction: jest.fn(),
+    queueBulkUnholdSelectedExpenses: jest.fn(),
     queueBulkDeleteExpenses: jest.fn(),
     queueBulkDeleteReports: jest.fn(),
     getSearchApproveOnyxData: jest.fn(() => ({})),
@@ -265,6 +267,7 @@ jest.mock('@components/Search/SearchContext', () => ({
 }));
 
 const CURRENT_USER_ACCOUNT_ID = 1;
+const COPILOT_ACCOUNT_ID = 77;
 
 jest.mock('@hooks/useCurrentUserPersonalDetails', () => ({
     __esModule: true,
@@ -1093,8 +1096,55 @@ describe('useSearchBulkActions - CSV export flow', () => {
             expect(mockShowDecisionModal).not.toHaveBeenCalled();
         });
 
+        it('removes the hold from several selected expenses in one request', async () => {
+            // Given two held expenses selected that the user can unhold
+            mockSelectedTransactions = {
+                tx1: makeSelectedTransaction({canUnhold: true, isHeld: true, policyID: undefined, reportAction: createMock<ReportAction>({childReportID: 'childReport1'})}),
+                tx2: makeSelectedTransaction({canUnhold: true, isHeld: true, policyID: undefined, reportAction: createMock<ReportAction>({childReportID: 'childReport2'})}),
+            };
+            const {result} = renderHook(() => useSearchBulkActions({queryJSON: baseQueryJSON}), {wrapper: OnyxListItemProvider});
+            await waitFor(() => {
+                expect(result.current.headerButtonsOptions.find((option) => option.value === CONST.SEARCH.BULK_ACTION_TYPES.UNHOLD)).toBeDefined();
+            });
+
+            // When the user selects Unhold
+            act(() => {
+                result.current.headerButtonsOptions.find((option) => option.value === CONST.SEARCH.BULK_ACTION_TYPES.UNHOLD)?.onSelected?.();
+            });
+
+            // Then one request carries both expenses
+            expect(queueBulkUnholdSelectedExpenses).toHaveBeenCalledTimes(1);
+            expect(queueBulkUnholdSelectedExpenses).toHaveBeenCalledWith(['tx1', 'tx2']);
+            expect(mockUnholdRequest).not.toHaveBeenCalled();
+            expect(mockClearSelectedTransactions).toHaveBeenCalledTimes(1);
+        });
+
+        it('removes the hold from each expense with its own request when a copilot does it', async () => {
+            // Given a copilot with two held expenses selected
+            await Onyx.merge(ONYXKEYS.ACCOUNT, {delegatedAccess: {delegate: 'copilot@example.com'}});
+            await Onyx.merge(ONYXKEYS.PERSONAL_DETAILS_LIST, {[COPILOT_ACCOUNT_ID]: {accountID: COPILOT_ACCOUNT_ID, login: 'copilot@example.com'}});
+            mockSelectedTransactions = {
+                tx1: makeSelectedTransaction({canUnhold: true, isHeld: true, policyID: undefined, reportAction: createMock<ReportAction>({childReportID: 'childReport1'})}),
+                tx2: makeSelectedTransaction({canUnhold: true, isHeld: true, policyID: undefined, reportAction: createMock<ReportAction>({childReportID: 'childReport2'})}),
+            };
+            const {result} = renderHook(() => useSearchBulkActions({queryJSON: baseQueryJSON}), {wrapper: OnyxListItemProvider});
+            await waitFor(() => {
+                expect(result.current.headerButtonsOptions.find((option) => option.value === CONST.SEARCH.BULK_ACTION_TYPES.UNHOLD)).toBeDefined();
+            });
+
+            // When they select Unhold
+            act(() => {
+                result.current.headerButtonsOptions.find((option) => option.value === CONST.SEARCH.BULK_ACTION_TYPES.UNHOLD)?.onSelected?.();
+            });
+
+            // Then nothing is queued in bulk, because each expense's history has to say that the copilot removed the hold
+            expect(mockUnholdRequest).toHaveBeenCalledTimes(2);
+            expect(queueBulkUnholdSelectedExpenses).not.toHaveBeenCalled();
+        });
+
         it('starts each unhold from the totals the previous unhold on the same report returned', async () => {
-            // Given two held expenses on one report, since the hook reads the report once and then removes the hold from both in one loop
+            // Given the user is offline with two held expenses on one report, since the hook reads the report once and then removes the hold from both in one loop
+            mockIsOffline = true;
             await Onyx.set(`${ONYXKEYS.COLLECTION.REPORT}report1`, createMock<Report>({reportID: 'report1', unheldTotal: 0, unheldReimbursableTotal: 0}));
             await Onyx.set(`${ONYXKEYS.COLLECTION.TRANSACTION}tx1`, createMock<Transaction>({transactionID: 'tx1', reportID: 'report1'}));
             await Onyx.set(`${ONYXKEYS.COLLECTION.TRANSACTION}tx2`, createMock<Transaction>({transactionID: 'tx2', reportID: 'report1'}));

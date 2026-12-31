@@ -54,6 +54,7 @@ import {
     queueBulkMarkAsExported,
     queueBulkPayReports,
     queueBulkExpenseAction,
+    queueBulkUnholdSelectedExpenses,
     queueBulkSubmitReports,
     queueExportSearchItemsToCSV,
     queueExportSearchWithTemplate,
@@ -3087,6 +3088,14 @@ function useSearchBulkActions({queryJSON}: UseSearchBulkActionsParams) {
                         getAllMatchingExpenseActionQuery(queryJSON, excludedTransactions, currentSearchResults?.data, currentSearchKey),
                         getRowsCheckedInExcludedGroups(selectedTransactions, excludedTransactions),
                     );
+                    clearSelectedTransactions();
+                    return;
+                }
+
+                // The status modal of a bulk action can't finish offline, and a bulk action can't record which copilot acted, so the hold is
+                // removed from each expense then.
+                if (selectedTransactionsKeys.length > 1 && !isOffline && !delegateAccountID) {
+                    queueBulkUnholdSelectedExpenses(selectedTransactionsKeys);
                     clearSelectedTransactions();
                     return;
                 }
