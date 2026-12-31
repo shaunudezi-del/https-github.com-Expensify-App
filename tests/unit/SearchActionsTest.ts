@@ -66,6 +66,11 @@ jest.mock('@libs/Network/enhanceParameters', () => ({
     __esModule: true,
     default: jest.fn((_: string, params: Record<string, unknown>) => params),
 }));
+let mockIsOffline = false;
+jest.mock('@libs/NetworkState', () => ({
+    ...jest.requireActual<Record<string, unknown>>('@libs/NetworkState'),
+    getIsOffline: () => mockIsOffline,
+}));
 jest.mock('@libs/actions/IOU/RejectMoneyRequest', () => ({
     rejectMoneyRequest: jest.fn(),
     prepareRejectMoneyRequestData: jest.fn(),
@@ -118,7 +123,10 @@ function getQueryJSON(query = '') {
 }
 
 describe('SearchActions', () => {
-    beforeEach(() => jest.clearAllMocks());
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockIsOffline = false;
+    });
 
     describe('getSearchApproveOnyxData', () => {
         it('removes an approved bill from the Needs approval snapshot', () => {
@@ -547,11 +555,16 @@ describe('SearchActions', () => {
         const chatReportID = 'chat1';
         const baseReport: Report = {...createRandomReport(1), reportID, chatReportID, transactionCount: 2};
 
-        function reject(allReportsTransactionsAndViolations: ReportTransactionsAndViolationsByReportID | undefined, allTransactions: OnyxCollection<Transaction> = {}) {
+        function reject(
+            allReportsTransactionsAndViolations: ReportTransactionsAndViolationsByReportID | undefined,
+            allTransactions: OnyxCollection<Transaction> = {},
+            selectedTransactions: Record<string, {reportID: string}> = {tx1: {reportID}},
+            delegateAccountID?: number,
+        ) {
             return rejectMoneyRequestsOnSearch({
                 personalDetailsByLogins: {},
                 hash: 123,
-                selectedTransactions: {tx1: {reportID}},
+                selectedTransactions,
                 comment: 'rejecting',
                 allPolicies: {},
                 allReports: {[`${ONYXKEYS.COLLECTION.REPORT}${reportID}`]: baseReport},
@@ -559,7 +572,7 @@ describe('SearchActions', () => {
                 currentUserAccountIDParam: 1,
                 currentUserLogin: 'test@example.com',
                 isASAPSubmitBetaEnabled: false,
-                delegateAccountID: undefined,
+                delegateAccountID,
                 getCurrencyDecimals: jest.fn(() => 2),
                 allReportsTransactionsAndViolations,
                 allTransactions,
@@ -621,6 +634,53 @@ describe('SearchActions', () => {
 
             // Then the reject still gets the expense, because the report index alone would miss it and skip the reject
             expect(jest.mocked(rejectMoneyRequest)).toHaveBeenCalledWith(expect.objectContaining({transactionID: 'tx1', transaction: tx1}));
+        });
+
+        it('rejects several selected expenses in one request', () => {
+            // Given every expense on a report without delayed submission, and one on another report
+            const selectedTransactions = {tx1: {reportID}, tx2: {reportID}, tx3: {reportID: 'report2'}};
+
+            // When they are rejected
+            reject(undefined, {}, selectedTransactions);
+
+            // Then one request carries all of them with the reason
+            expect(mockWrite).toHaveBeenCalledTimes(1);
+            expect(mockWrite).toHaveBeenCalledWith(
+                WRITE_COMMANDS.QUEUE_BULK_REJECT_EXPENSES,
+                expect.objectContaining({transactionIDList: 'tx1,tx2,tx3', comment: 'rejecting'}),
+                expect.anything(),
+            );
+            expect(jest.mocked(rejectMoneyRequest)).not.toHaveBeenCalled();
+        });
+
+        it('still leaves the report when all its expenses are rejected in one request', () => {
+            // Given both expenses of a report without delayed submission, which is deleted once they are rejected
+            // When they are rejected
+            const urlToNavigateBack = reject(undefined, {}, {tx1: {reportID}, tx2: {reportID}});
+
+            // Then the user goes back to the chat
+            expect(urlToNavigateBack).toBe(ROUTES.REPORT_WITH_ID.getRoute(chatReportID));
+        });
+
+        it('rejects each selected expense with its own request when offline', () => {
+            // Given the user is offline with two selected expenses
+            mockIsOffline = true;
+
+            // When they are rejected
+            reject(undefined, {}, {tx1: {reportID}, tx2: {reportID}});
+
+            // Then nothing is queued in bulk, because the status modal can't finish until the user is back online
+            expect(jest.mocked(rejectMoneyRequest)).toHaveBeenCalledTimes(2);
+            expect(mockWrite).not.toHaveBeenCalled();
+        });
+
+        it('rejects each selected expense with its own request when a copilot rejects them', () => {
+            // Given two selected expenses, when a copilot rejects them
+            reject(undefined, {}, {tx1: {reportID}, tx2: {reportID}}, 77);
+
+            // Then nothing is queued in bulk, because each expense's history has to say that the copilot rejected it
+            expect(jest.mocked(rejectMoneyRequest)).toHaveBeenCalledTimes(2);
+            expect(mockWrite).not.toHaveBeenCalled();
         });
 
         it('still sends an expense that moved here after a failed reject in the bulk reject', () => {
@@ -694,6 +754,7 @@ describe('SearchActions', () => {
             searchData?: SearchResultDataType,
             currentSearchKey?: SearchKey,
             allReports: OnyxCollection<Report> = {[`${ONYXKEYS.COLLECTION.REPORT}${LIVE_REPORT_ID}`]: liveReport},
+            delegateAccountID?: number,
         ) {
             rejectExpenseReportsOnSearch({
                 hash: 123,
@@ -706,15 +767,43 @@ describe('SearchActions', () => {
                 currentUserDisplayName: 'Approver',
                 currentUserAvatarSource: undefined,
                 isTrackIntentUser: false,
-                delegateAccountID: undefined,
+                delegateAccountID,
                 rules: undefined,
             });
         }
 
-        it('rejects each selected report back to its submitter with the same reason', () => {
-            // Given two selected reports, one the user has opened and one that only the search results hold
+        it('rejects several selected reports in one request', () => {
+            // Given two selected reports, when they are rejected
+            rejectReports([LIVE_REPORT_ID, SNAPSHOT_ONLY_REPORT_ID]);
+
+            // Then one request carries both reports with the reason
+            expect(mockWrite).toHaveBeenCalledTimes(1);
+            expect(mockWrite).toHaveBeenCalledWith(
+                WRITE_COMMANDS.QUEUE_BULK_REJECT_EXPENSES,
+                expect.objectContaining({reportIDList: `${LIVE_REPORT_ID},${SNAPSHOT_ONLY_REPORT_ID}`, comment}),
+                expect.anything(),
+            );
+            expect(mockRejectExpenseReport).not.toHaveBeenCalled();
+        });
+
+        it('rejects each selected report with its own request when a copilot rejects them', () => {
+            // Given two selected reports that the user has opened
+            const secondReport: Report = {...liveReport, reportID: 'report2'};
+            const reports = {[`${ONYXKEYS.COLLECTION.REPORT}${LIVE_REPORT_ID}`]: liveReport, [`${ONYXKEYS.COLLECTION.REPORT}report2`]: secondReport};
+
+            // When a copilot rejects them
+            rejectReports([LIVE_REPORT_ID, 'report2'], undefined, undefined, reports, 77);
+
+            // Then nothing is queued in bulk, because each report's history has to say that the copilot rejected it
+            expect(mockRejectExpenseReport).toHaveBeenCalledTimes(2);
+            expect(mockWrite).not.toHaveBeenCalled();
+        });
+
+        it('rejects each selected report back to its submitter with the same reason when offline', () => {
+            // Given the user is offline with two selected reports, one the user has opened and one that only the search results hold
             const searchData: SearchResultDataType = {};
             searchData[`${ONYXKEYS.COLLECTION.REPORT}${SNAPSHOT_ONLY_REPORT_ID}`] = {reportID: SNAPSHOT_ONLY_REPORT_ID, type: CONST.REPORT.TYPE.EXPENSE, ownerAccountID: 22};
+            mockIsOffline = true;
 
             // When both reports are rejected
             rejectReports([LIVE_REPORT_ID, SNAPSHOT_ONLY_REPORT_ID], searchData);
@@ -755,8 +844,9 @@ describe('SearchActions', () => {
         });
 
         it('skips a report it cannot find and still rejects the others', () => {
-            // Given a selection where one report is neither in Onyx nor in the search results
+            // Given the user is offline with a selection where one report is neither in Onyx nor in the search results
             const logSpy = jest.spyOn(Log, 'info');
+            mockIsOffline = true;
 
             // When the reports are rejected
             rejectReports(['missingReport', LIVE_REPORT_ID]);

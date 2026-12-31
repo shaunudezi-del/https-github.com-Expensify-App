@@ -2450,6 +2450,11 @@ function rejectMoneyRequestsOnSearch({
     }, {});
 
     const isSingleReport = Object.keys(transactionsByReport).length === 1;
+
+    // A single expense is rejected right away. The status modal of a bulk action can't finish offline, and a bulk action can't record which copilot
+    // acted, so each expense is rejected on its own then.
+    const shouldRejectInOneRequest = Object.values(transactionsByReport).flat().length > 1 && !getIsOffline() && !delegateAccountID;
+    const transactionIDsToQueue: string[] = [];
     let urlToNavigateBack;
     for (const [reportID, selectedTransactionIDs] of Object.entries(transactionsByReport)) {
         const report = allReports?.[`${ONYXKEYS.COLLECTION.REPORT}${reportID}`];
@@ -2466,7 +2471,10 @@ function rejectMoneyRequestsOnSearch({
         const policy = allPolicies?.[`${ONYXKEYS.COLLECTION.POLICY}${report?.policyID}`];
         const isPolicyDelayedSubmissionEnabled = policy ? isDelayedSubmissionEnabled(policy) : false;
         const isChatReportArchived = isArchivedReport(allReportNameValuePairs?.[`${ONYXKEYS.COLLECTION.REPORT_NAME_VALUE_PAIRS}${report?.chatReportID}`]);
-        if (isPolicyDelayedSubmissionEnabled && areAllExpensesSelected) {
+        const shouldSendWholeReportBack = isPolicyDelayedSubmissionEnabled && areAllExpensesSelected;
+        if (shouldRejectInOneRequest && !(isSingleReport && shouldSendWholeReportBack)) {
+            transactionIDsToQueue.push(...selectedTransactionIDs);
+        } else if (shouldSendWholeReportBack) {
             rejectMoneyRequestInBulk(
                 reportID,
                 comment,
@@ -2542,6 +2550,9 @@ function rejectMoneyRequestsOnSearch({
             }
         }
     }
+    if (transactionIDsToQueue.length > 0) {
+        queueBulkRejectSelected({transactionIDList: transactionIDsToQueue.join(',')}, comment);
+    }
     return urlToNavigateBack;
 }
 
@@ -2569,8 +2580,9 @@ type RejectExpenseReportsOnSearchParams = {
 };
 
 /**
- * Rejects each selected report back to its submitter, with one RejectExpenseReport call per report. Each call carries its own
- * failure data, so a report the server can't reject rolls back and shows its error while the other reports stay rejected.
+ * Rejects each selected report back to its submitter. Several reports go in one request, and the ones the server can't reject are listed as failed.
+ * A single report, offline rejects and rejects by a copilot, which a bulk action can't record, send one RejectExpenseReport call per report. Each call
+ * carries its own failure data, so a report the server can't reject rolls back and shows its error while the other reports stay rejected.
  */
 function rejectExpenseReportsOnSearch({
     hash,
@@ -2586,6 +2598,11 @@ function rejectExpenseReportsOnSearch({
     delegateAccountID,
     rules,
 }: RejectExpenseReportsOnSearchParams) {
+    if (reportIDs.length > 1 && !getIsOffline() && !delegateAccountID) {
+        queueBulkRejectSelected({reportIDList: reportIDs.join(',')}, comment);
+        return;
+    }
+
     for (const reportID of reportIDs) {
         const liveReport = allReports?.[`${ONYXKEYS.COLLECTION.REPORT}${reportID}`];
         const snapshotReport = searchData?.[`${ONYXKEYS.COLLECTION.REPORT}${reportID}`];
@@ -2840,6 +2857,12 @@ function queueBulkExpenseAction(
         default:
             write(WRITE_COMMANDS.QUEUE_BULK_UNHOLD_EXPENSES, {jsonQuery, bulkActionID, excludedTransactionIDList, transactionIDList}, onyxData);
     }
+}
+
+/** Queues a reject, with one reason, for the given expenses or whole reports in one request. The reports the user can't reject are listed as failed. */
+function queueBulkRejectSelected(selection: {transactionIDList: string} | {reportIDList: string}, comment: string) {
+    const {bulkActionID, onyxData} = buildBulkActionOnyxData(CONST.SEARCH.BULK_ACTION_TYPES.REJECT);
+    write(WRITE_COMMANDS.QUEUE_BULK_REJECT_EXPENSES, {...selection, comment: getParsedComment(comment), bulkActionID}, onyxData);
 }
 
 /** Moves every report matching the search query that the user can move to the given workspace. */
