@@ -6,11 +6,13 @@ import {getIOURequestPolicyID} from '@libs/actions/IOU/MoneyRequest';
 import {initSplitExpenseItemData} from '@libs/actions/IOU/SplitExpenseItems';
 import {updateSplitTransactions} from '@libs/actions/IOU/SplitTransactionUpdate';
 import {deleteTrackExpense} from '@libs/actions/IOU/TrackExpense';
+import {queueBulkDeleteSelectedExpenses} from '@libs/actions/Search';
 import initSplitExpense from '@libs/actions/SplitExpenses';
 import type {WriteReadyBarrier} from '@libs/API';
 import getNonEmptyStringOnyxID from '@libs/getNonEmptyStringOnyxID';
 import {calculateAmount as calculateIOUAmount} from '@libs/IOUUtils';
 import Log from '@libs/Log';
+import {getIsOffline} from '@libs/NetworkState';
 import {getIOUActionsByTransactionID, isActionableTrackExpense, isMoneyRequestAction, isTrackExpenseAction} from '@libs/ReportActionsUtils';
 import {isArchivedReport, isExpenseReport, isInvoiceReport, isIOUReport, isSelfDM} from '@libs/ReportUtils';
 import type {SearchGroupKey} from '@libs/SearchUIUtils';
@@ -373,7 +375,24 @@ function useDeleteTransactions({report, reportActions, policy}: UseDeleteTransac
             });
         }
 
+        // The job can't record who acted for the owner, and only the deletes of one expense can wait for a write barrier
+        const canQueueBulkDelete = !getIsOffline() && !delegateAccountID && !writeBarrier;
+
+        // The backend leaves splits out of a bulk delete, because deleting one can change the expense it was split from
+        const bulkDeleteTransactions = canQueueBulkDelete ? nonSplitTransactions.filter(({transaction}) => !!transaction && !transaction.comment?.originalTransactionID) : [];
+        const bulkDeleteTransactionIDs = new Set(bulkDeleteTransactions.length > 1 ? bulkDeleteTransactions.map(({transactionID}) => transactionID) : []);
+        if (bulkDeleteTransactionIDs.size > 0) {
+            queueBulkDeleteSelectedExpenses([...bulkDeleteTransactionIDs]);
+        }
+
         for (const {transactionID, action, transaction} of nonSplitTransactions) {
+            if (bulkDeleteTransactionIDs.has(transactionID)) {
+                if (action?.childReportID) {
+                    deletedTransactionThreadReportIDs.add(action.childReportID);
+                }
+                continue;
+            }
+
             // Some expenses can have no IOU action, but the API can still delete them by transactionID
             if (!action) {
                 Log.info('[useDeleteTransactions] Deleting expense without an IOU action', false, {transactionID, reportID: transaction?.reportID});
