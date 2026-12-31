@@ -6057,9 +6057,10 @@ function canEditMoneyRequest(
     reportActions?: OnyxEntry<ReportActions> | ReportAction[],
     isActionlessReportedExpense = false,
     reportNameValuePairs?: OnyxCollection<ReportNameValuePairs>,
+    cardList?: OnyxEntry<CardList>,
 ): boolean {
     return applyRules(
-        resolveCanEditMoneyRequest(reportAction, linkedTransaction, isChatReportArchived, report, policy, reportActions, isActionlessReportedExpense, reportNameValuePairs),
+        resolveCanEditMoneyRequest(reportAction, linkedTransaction, isChatReportArchived, report, policy, reportActions, isActionlessReportedExpense, reportNameValuePairs, cardList),
         rules,
     );
 }
@@ -6105,6 +6106,7 @@ function resolveCanEditMoneyRequest(
     reportActions?: OnyxEntry<ReportActions> | ReportAction[],
     isActionlessReportedExpense = false,
     reportNameValuePairs?: OnyxCollection<ReportNameValuePairs>,
+    cardList?: OnyxEntry<CardList>,
 ): RuleDependent<boolean> {
     // isDeletedAction treats a missing action as deleted, so it only applies when there is an action to check
     const isDeleted = !isActionlessReportedExpense && isDeletedAction(reportAction);
@@ -6133,13 +6135,15 @@ function resolveCanEditMoneyRequest(
         return false;
     }
 
-    // Domain admins can report unreported managed card transactions
+    const isActionRequestor = deprecatedCurrentUserAccountID === reportAction?.actorAccountID;
+
+    // Auth only lets the cardholder edit an unreported managed card expense and rejects card admins, so the edit must not be offered to anyone else.
     if (linkedTransaction.reportID === CONST.REPORT.UNREPORTED_REPORT_ID && isManagedCardTransaction(linkedTransaction)) {
-        return true;
+        // The card list says who holds the card. The member who added the expense can be someone else, so they only stand in while the card list is not passed or loaded.
+        return cardList ? isTransactionOwner(linkedTransaction, cardList) : isActionRequestor;
     }
 
     const moneyRequestReportID = reportAction?.reportID ?? report?.reportID ?? (isActionlessReportedExpense ? linkedTransaction.reportID : undefined);
-    const isActionRequestor = deprecatedCurrentUserAccountID === reportAction?.actorAccountID;
 
     if (!moneyRequestReportID) {
         return actionType === CONST.IOU.REPORT_ACTION_TYPE.TRACK && isActionRequestor;
@@ -6331,6 +6335,7 @@ function canEditMultipleTransactions(
     rules: OnyxCollection<Rule>,
     areReportsSelected = false,
     searchSnapshotData?: SearchResults['data'],
+    cardList?: OnyxEntry<CardList>,
 ): boolean {
     if (areReportsSelected) {
         return false;
@@ -6345,6 +6350,10 @@ function canEditMultipleTransactions(
     for (const transaction of selectedTransactions) {
         const isUnreportedExpense = !transaction.reportID || transaction.reportID === CONST.REPORT.UNREPORTED_REPORT_ID;
         if (isUnreportedExpense) {
+            // Auth only lets the cardholder edit an unreported managed card expense, so a card admin cannot edit it in bulk.
+            if (!isUnreportedTransactionOwnedByCurrentUser(transaction, isTransactionOwner(transaction, cardList))) {
+                return false;
+            }
             continue;
         }
 
@@ -6458,6 +6467,8 @@ type CanEditFieldOfMoneyRequestParams = {
     // Temporarily optional while callers are migrated in smaller PRs. Once every caller passes it, the module-level fallback in hasReportBeenForwardedSinceLastSubmit is removed as part of https://github.com/Expensify/App/issues/66419.
     reportActions?: OnyxEntry<ReportActions> | ReportAction[];
     rules: OnyxCollection<Rule>;
+    /** The viewer's cards, which tell whether an unreported card expense is theirs */
+    cardList?: OnyxEntry<CardList>;
 };
 
 /**
@@ -6479,6 +6490,7 @@ function resolveCanEditFieldOfMoneyRequest({
     policy,
     reportNameValuePairs,
     reportActions,
+    cardList,
 }: Omit<CanEditFieldOfMoneyRequestParams, 'rules'>): RuleDependent<boolean> {
     // A list of fields that cannot be edited by anyone, once an expense has been settled
     const restrictedFields: string[] = [
@@ -6498,9 +6510,16 @@ function resolveCanEditFieldOfMoneyRequest({
         return false;
     }
 
+    const isUnreportedExpense = !transaction?.reportID || transaction?.reportID === CONST.REPORT.UNREPORTED_REPORT_ID;
+
     // Legacy/imported unreported transactions may not have an IOU report action, so bypass the action guard and allow moving them to a report.
-    const isUnreportedLegacyTransaction = !reportAction && (!transaction?.reportID || transaction?.reportID === CONST.REPORT.UNREPORTED_REPORT_ID);
-    if (fieldToEdit === CONST.EDIT_REQUEST_FIELD.REPORT && isUnreportedLegacyTransaction) {
+    // Moving an unreported managed card expense is open to card admins even when only the cardholder may edit its details, so it skips the edit check below, but not the check for a deleted expense.
+    const isUnreportedLegacyTransaction = !reportAction && isUnreportedExpense;
+    if (
+        fieldToEdit === CONST.EDIT_REQUEST_FIELD.REPORT &&
+        isUnreportedExpense &&
+        (isUnreportedLegacyTransaction || (isManagedCardTransaction(transaction) && !isDeletedAction(reportAction)))
+    ) {
         return canUnreportedBeMoved(transaction, allPolicies);
     }
 
@@ -6511,6 +6530,7 @@ function resolveCanEditFieldOfMoneyRequest({
     if (!moneyRequestAction && !isActionlessReportedExpense) {
         return false;
     }
+
     const canEditRequest = resolveCanEditMoneyRequest(
         moneyRequestAction,
         transaction,
@@ -6520,6 +6540,7 @@ function resolveCanEditFieldOfMoneyRequest({
         reportActions,
         isActionlessReportedExpense,
         reportNameValuePairs,
+        cardList,
     );
     // A function still depends on the rules, so only a settled false returns early.
     if (canEditRequest === false) {

@@ -840,8 +840,9 @@ function getTagForDisplay(transaction: OnyxEntry<Pick<Transaction, 'tag'>>, tagI
 }
 
 /**
- * Decides whether an unreported expense without an IOU action (a legacy expense) belongs to the current user.
+ * Decides whether an unreported expense belongs to the current user.
  * Only the owner sees an unreported expense, except a managed card expense, which admins also see on their card feeds.
+ * So a managed card expense belongs to the current user only when they hold its card.
  */
 function isUnreportedTransactionOwnedByCurrentUser(transaction: OnyxEntry<Pick<Transaction, 'managedCard'>>, isCardHeldByCurrentUser: boolean): boolean {
     return !isManagedCardTransaction(transaction) || isCardHeldByCurrentUser;
@@ -1547,8 +1548,9 @@ function isTransactionOwner(transaction: OnyxEntry<Transaction>, cardList: OnyxE
     /**
      * The transaction should belong to the current user if its card is in Onyx. Note that cash transactions are also
      * linked to a "cash card".
+     * An admin who updates a member's card leaves a partial entry in their own card list, so only an entry that names its cardholder counts.
      */
-    return !!cardList?.[transaction?.cardID ?? CONST.DEFAULT_NUMBER_ID];
+    return !!cardList?.[transaction?.cardID ?? CONST.DEFAULT_NUMBER_ID]?.accountID;
 }
 
 export {
