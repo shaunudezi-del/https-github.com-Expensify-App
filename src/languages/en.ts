@@ -9674,6 +9674,7 @@ const translations = {
             businessCentral: 'Dynamics 365 Business Central',
             odoo: 'Odoo',
             count: 'COUNT',
+            freshbooks: 'FreshBooks',
             sap: 'SAP',
             oracle: 'Oracle',
             microsoftDynamics: 'Microsoft Dynamics',
@@ -9703,6 +9704,8 @@ const translations = {
                         return 'Odoo';
                     case CONST.POLICY.CONNECTIONS.NAME.COUNT:
                         return 'COUNT';
+                    case CONST.POLICY.CONNECTIONS.NAME.FRESHBOOKS:
+                        return 'FreshBooks';
                     default: {
                         return '';
                     }
@@ -9980,6 +9983,10 @@ const translations = {
                             return 'Loading data';
                         case 'countSyncPayments':
                             return 'Syncing vendor payments';
+                        case 'freshbooksSyncTitle':
+                            return 'Syncing FreshBooks data';
+                        case 'freshbooksSyncConnection':
+                            return 'Initializing connection to FreshBooks';
                         case 'campfireSyncImportData':
                             return 'Loading data';
                         case 'campfireSyncPayments':
