@@ -49,6 +49,8 @@ function useReportActionsListModel(reportID: string, isReportLoadPending: boolea
         hasNewerActions,
         sortedAllReportActions,
         oldestUnreadReportAction,
+        isMissingUnreadState,
+        isLocallyCreatedReport,
         transactionThreadReportID,
         transactionThreadReport,
         parentReportActionForTransactionThread,
@@ -111,6 +113,10 @@ function useReportActionsListModel(reportID: string, isReportLoadPending: boolea
     const isMissingReportActions = sortedVisibleReportActions.length === 0;
     const isSingleExpenseReport = reportPreviewAction?.childMoneyRequestCount === 1;
 
+    // Expense pages open from stored data before the first load, which can bring comments this device doesn't know about. The loading
+    // state is read directly, because a failed load and the actions cached offline don't bring them.
+    const shouldWaitForFirstLoad = (isReportTransactionThread || !shouldWaitForUnreadAnchor) && !reportLoadingState?.hasOnceLoadedReportActions && !isLocallyCreatedReport;
+
     // Readiness signals for the skeleton decision (some also read by the guard's effect hooks). Off the
     // context so their churn (loading, app-load, navigation) never re-renders the list.
     const readinessSignals = {
@@ -151,6 +157,8 @@ function useReportActionsListModel(reportID: string, isReportLoadPending: boolea
         hasNewerActions,
         sortedAllReportActions,
         oldestUnreadReportAction,
+        shouldWaitForFirstLoad,
+        isMissingUnreadState,
         transactionThreadReport,
         parentReportActionForTransactionThread,
         treatAsNoPaginationAnchor,
