@@ -94,7 +94,6 @@ import {rand64} from '@libs/NumberUtils';
 import {isRecord} from '@libs/ObjectUtils';
 import {isSupportedInviteOnboardingChoice, isSupportedPendingInviteOnboarding} from '@libs/OnboardingUtils';
 import capturePageHTML from '@libs/PageHTMLCapture';
-import {prunePagesToNewestWindow} from '@libs/PaginationUtils';
 import Parser from '@libs/Parser';
 import {getParsedMessageWithShortMentions} from '@libs/ParsingUtils';
 import {getAccountIDToNameMap, getAllPersonalDetailLogins, getPersonalDetail} from '@libs/PersonalDetailsStore';
@@ -243,7 +242,6 @@ import type {
     NewGroupChatDraft,
     OnboardingPurpose,
     OnboardingRHPVariant,
-    Pages,
     PersonalDetailsList,
     Policy,
     PolicyCategories,
@@ -302,6 +300,7 @@ import {
     isEveryReportTransactionLoaded,
 } from './PolicyChange';
 import {notifyNewAction} from './reportActionSubscribers';
+import {finishOpenReportWaits} from './waitForOpenReportCompletion';
 
 type Video = Dimensions & {
     url: string;
@@ -2524,18 +2523,6 @@ function openReport(params: OpenReportActionParams) {
             checkAndFixConflictingRequest: (persistedRequests) => resolveOpenReportDuplicationConflictAction(persistedRequests, parameters),
         });
     }
-}
-
-/**
- * Drops stale mid-chat pagination rows after the list shows the live tail and scroll completed.
- */
-function pruneReportActionPagesToNewestWindow(reportID: string | undefined, sortedReportActions: ReportAction[], pages: Pages | undefined) {
-    if (!reportID || !pages?.length || pages.length <= 1) {
-        return;
-    }
-
-    const pruned = prunePagesToNewestWindow(sortedReportActions, pages, (action) => action.reportActionID);
-    Onyx.set(`${ONYXKEYS.COLLECTION.REPORT_ACTIONS_PAGES}${reportID}`, pruned);
 }
 
 /**
@@ -7341,15 +7328,21 @@ function markLocalReportActionsAsLoaded(reportID: string | undefined) {
 }
 
 /**
- * Removes OpenReport results nobody picked up, such as the ones a single tab writes with no other tab waiting.
+ * Passes OpenReport results to the waits for them, until the returned function is called.
+ * At startup it also removes results nobody picked up, such as the ones a single tab writes with no other tab waiting.
  * Only old ones go: a fresh result may still be on its way to a waiting tab through shared storage.
  */
-function clearExpiredOpenReportResults() {
-    // We use connectWithoutView for a one-time read at startup, since Onyx.get is only allowed in components, pages and hooks, and nothing renders this.
+function watchOpenReportResults(): () => void {
+    let hasClearedExpiredResults = false;
+    // We use connectWithoutView because the results end waits in action code, and nothing renders them.
     const connection = Onyx.connectWithoutView({
         key: ONYXKEYS.COLLECTION.OPEN_REPORT_RESULT,
         callback: (results) => {
-            connection.unsubscribe();
+            finishOpenReportWaits(results);
+            if (hasClearedExpiredResults) {
+                return;
+            }
+            hasClearedExpiredResults = true;
             const now = Date.now();
             for (const result of Object.values(results)) {
                 if (!result || now - result.created < OPEN_REPORT_RESULT_MAX_AGE_MS) {
@@ -7359,6 +7352,7 @@ function clearExpiredOpenReportResults() {
             }
         },
     });
+    return () => connection.unsubscribe();
 }
 
 function setNewRoomFormLoading(isLoading = true) {
@@ -10304,7 +10298,7 @@ export {
     clearIOUError,
     clearReportErrors,
     clearNewRoomFormError,
-    clearExpiredOpenReportResults,
+    watchOpenReportResults,
     setNewRoomFormLoading,
     clearPolicyRoomNameErrors,
     clearPrivateNotesError,
@@ -10423,7 +10417,6 @@ export {
     optimisticReportLastData,
     setOptimisticTransactionThread,
     prepareOnyxDataForCleanUpOptimisticParticipants,
-    pruneReportActionPagesToNewestWindow,
     getGuidedSetupDataForOpenReport,
     getReportChannelName,
     setViewingPublicRoomReportID,

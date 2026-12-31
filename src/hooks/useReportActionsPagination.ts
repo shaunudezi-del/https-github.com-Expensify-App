@@ -36,8 +36,7 @@ type UseReportActionsPaginationResult = {
     transactionThreadReportID: string | undefined;
     transactionThreadReport: OnyxEntry<Report>;
     parentReportActionForTransactionThread: ReportAction | undefined;
-    treatAsNoPaginationAnchor: boolean;
-    setTreatAsNoPaginationAnchor: (value: boolean) => void;
+    releaseUnreadAnchor: () => void;
     reportPreviewAction: OnyxEntry<ReportAction> | null;
 };
 
@@ -46,16 +45,8 @@ function useReportActionsPagination(reportID: string | undefined, reportActionID
     const {isOffline} = useNetwork();
     const shouldLinkToOldestUnreadReportAction = !useIsFinancialReportOrExpenseThread(reportID);
 
-    const [treatAsNoPaginationAnchor, setTreatAsNoPaginationAnchorState] = useState(false);
+    // Once the chat jumps to the newest messages, the unread anchor from mount would only pull the list back to the unread page.
     const [isUnreadAnchorReleased, setIsUnreadAnchorReleased] = useState(false);
-
-    const setTreatAsNoPaginationAnchor = (value: boolean) => {
-        if (value) {
-            // Dropping the anchor is followed by a prune to the newest pages, so the unread anchor is not restored afterward.
-            setIsUnreadAnchorReleased(true);
-        }
-        setTreatAsNoPaginationAnchorState(value);
-    };
 
     const [conciergeReportID] = useOnyx(ONYXKEYS.CONCIERGE_REPORT_ID);
 
@@ -67,7 +58,6 @@ function useReportActionsPagination(reportID: string | undefined, reportActionID
         oldestUnreadReportAction,
     } = usePaginatedReportActions(reportID, reportActionIDFromRoute, {
         shouldLinkToOldestUnreadReportAction: shouldLinkToOldestUnreadReportAction && !isUnreadAnchorReleased,
-        treatAsNoPaginationAnchor,
         // Scope the first-defined lastReadTime snapshot to Concierge so the cold-open unread anchor resolves
         // (https://github.com/Expensify/App/issues/93196) without changing regular inbox chat pagination.
         shouldSnapshotInitialLastReadTime: isConciergeChatReport(report, conciergeReportID),
@@ -114,8 +104,7 @@ function useReportActionsPagination(reportID: string | undefined, reportActionID
         transactionThreadReportID: thread.transactionThreadReportID,
         transactionThreadReport: thread.transactionThreadReport,
         parentReportActionForTransactionThread: thread.parentReportActionForTransactionThread,
-        treatAsNoPaginationAnchor,
-        setTreatAsNoPaginationAnchor,
+        releaseUnreadAnchor: () => setIsUnreadAnchorReleased(true),
         reportPreviewAction,
     };
 }
