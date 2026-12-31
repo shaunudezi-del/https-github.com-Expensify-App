@@ -1,4 +1,5 @@
 import Button from '@components/Button';
+import FadeInView from '@components/FadeInView';
 import MentionReportContext from '@components/HTMLEngineProvider/HTMLRenderers/MentionReportRenderer/MentionReportContext';
 import Text from '@components/Text';
 
@@ -25,6 +26,7 @@ import ONYXKEYS from '@src/ONYXKEYS';
 import type * as OnyxTypes from '@src/types/onyx';
 
 import {hasPendingFollowupListSkeletonSelector} from '@selectors/AgentZeroChat';
+import {useRecyclingState} from '@shopify/flash-list';
 import React from 'react';
 import {View} from 'react-native';
 
@@ -79,6 +81,10 @@ function ChatMessageContent({
         !!(messageHtml && parseFollowupsFromHtml(messageHtml)?.length) ||
         hasPendingFollowupListSkeleton;
 
+    // Buttons that show up after the message, like followups on a streamed reply, fade in.
+    // The list reuses rows for other actions, so this resets when the row shows a different action.
+    const [hasActionableButtonsOnMount] = useRecyclingState(mayHaveActionableButtons, [action.reportActionID]);
+
     return (
         <MentionReportContext.Provider value={mentionReportContextValue}>
             {isEditingInline ? (
@@ -115,12 +121,17 @@ function ChatMessageContent({
                         </Button>
                     )}
                     {mayHaveActionableButtons && (
-                        <ChatActionableButtons
-                            action={action}
-                            originalReportID={originalReportID}
-                            reportID={reportID}
-                            hasPendingFollowupListSkeleton={hasPendingFollowupListSkeleton}
-                        />
+                        <FadeInView
+                            key={action.reportActionID}
+                            shouldAnimate={!hasActionableButtonsOnMount}
+                        >
+                            <ChatActionableButtons
+                                action={action}
+                                originalReportID={originalReportID}
+                                reportID={reportID}
+                                hasPendingFollowupListSkeleton={hasPendingFollowupListSkeleton}
+                            />
+                        </FadeInView>
                     )}
                     {/* A message hidden by moderation has nothing to rate until the user reveals it */}
                     {isLatestConciergeFeedbackAction && !isOnSearch && !isHidden && (
