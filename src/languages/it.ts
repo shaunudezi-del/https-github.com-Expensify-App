@@ -5884,6 +5884,7 @@ ${amount} per ${merchant} - ${date}`,
             enabled: 'Abilitato',
             disabled: 'Disattivato',
             everyone: 'Tutti',
+            andMore: ({count}: {count: number}) => `e altri ${count}`,
             delete: 'Elimina spazio di lavoro',
             settings: 'Impostazioni',
             categories: 'Categorie',
@@ -7825,7 +7826,6 @@ _Per istruzioni più dettagliate, [visita il nostro sito di assistenza](${CONST.
                     one: '1 membro resterebbe senza categorie tra cui scegliere. Aggiorna la visibilità delle sue categorie, quindi riprova:',
                     other: `A ${count} membri non rimarrebbe alcuna categoria tra cui scegliere. Aggiorna la visibilità delle loro categorie, poi riprova:`,
                 }),
-                andMore: ({count}: {count: number}) => `e altri ${count}`,
             },
         },
         moreFeatures: {
@@ -8314,6 +8314,16 @@ _Per istruzioni più dettagliate, [visita il nostro sito di assistenza](${CONST.
             cannotDeleteOrDisableAllTags: {
                 title: 'Impossibile eliminare o disattivare tutti i tag',
                 description: `Almeno un tag deve rimanere abilitato perché il tuo spazio di lavoro richiede i tag.`,
+            },
+            cannotDisableTagForMembers: {
+                title: ({tagName}: {tagName: string}) => `Impossibile disabilitare ${tagName}`,
+                bulkTitle: 'Impossibile disattivare questi tag',
+                removeAccessTitle: ({tagName}: {tagName: string}) => `Impossibile rimuovere l’accesso a ${tagName}`,
+                bulkRemoveAccessTitle: 'Impossibile rimuovere l’accesso a questi tag',
+                description: ({count, tagListName}: {count: number; tagListName: string}) => ({
+                    one: `1 membro resterebbe senza ${tagListName} tra cui scegliere. Aggiorna la visibilità dei suoi tag, quindi riprova:`,
+                    other: `A ${count} membri non rimarrebbe alcun ${tagListName} tra cui scegliere. Aggiorna la visibilità dei loro tag, poi riprova:`,
+                }),
             },
             cannotMakeAllTagsOptional: {
                 title: 'Impossibile rendere tutti i tag facoltativi',
